@@ -58,7 +58,9 @@ const NAV_TIMEOUT_MS = 30_000;
 /** How long after a World goto main-frame navigations still count as the World's. */
 const OWN_NAV_WINDOW_MS = 6000;
 const READY_TIMEOUT_MS = 30_000;
-const RES_POLL_MS = 100;
+const RES_POLL_MS = 25;
+/** How often the bridge drains CDP events; commands run concurrently, not behind it. */
+const EVENT_TICK_MS = 100;
 const QUIT_TIMEOUT_MS = 5_000;
 const SPACE_NAME = 'bili-video-pro';
 const PAGE_LABEL = 'p1';
@@ -74,6 +76,7 @@ interface BridgeScriptConfig {
   resFile: string;
   uposHost: string;
   tickMs: number;
+  eventTickMs: number;
 }
 
 /**
@@ -113,49 +116,58 @@ else task = await useTaskSpace(cfg.spaceName);
 let page = task.page(cfg.pageLabel);
 
 async function attach(p) {
-  await p.cdp("Network.enable").catch(() => {});
-  if (cfg.uposHost) {
-    await p.cdp("Fetch.enable", { patterns: [{ urlPattern: "*://upos-*.bilivideo.com/*", requestStage: "Request" }] }).catch(() => {});
-  }
+  // Intercept only what the World reads: danmaku segments and player-info
+  // responses (for the subtitle list), plus the segment CDN when mirrored.
+  // Network.enable would stream every request of a video page; Fetch pauses
+  // just these, so draining events stays cheap.
+  const patterns = [
+    { urlPattern: "*seg.so*", requestStage: "Response" },
+    { urlPattern: "*://*/x/player/*", requestStage: "Response" },
+  ];
+  if (cfg.uposHost) patterns.push({ urlPattern: "*://upos-*.bilivideo.com/*", requestStage: "Request" });
+  await p.cdp("Fetch.enable", { patterns }).catch(() => {});
 }
 
 await attach(page);
 out({ ev: "ready", spaceId: task.spaceId, url: await page.url().catch(() => "") });
 
-// ---- CDP events: network bodies, navigations, fetch mirror ----
-const pendingBodies = new Map();
+// ---- CDP events: response bodies, navigations, segment CDN mirror ----
+let mainFrameId = "";
+try {
+  mainFrameId = (await page.cdp("Page.getFrameTree"))?.frameTree?.frame?.id ?? "";
+} catch {}
+
 async function handleEvents(p) {
-  let events;
-  try {
-    events = await p.events();
-  } catch {
-    return;
-  }
+  const events = await p.events();
   for (const e of events) {
     const m = e.method;
-    if (m === "Network.responseReceived") {
-      const url = e.params?.response?.url ?? "";
-      if (/seg\\.so/.test(url) || /\\/x\\/player\\/(wbi\\/)?v2\\?/.test(url)) pendingBodies.set(e.params.requestId, url);
-    } else if (m === "Network.loadingFinished") {
-      const url = pendingBodies.get(e.params.requestId);
-      if (!url) continue;
-      pendingBodies.delete(e.params.requestId);
-      try {
-        const r = await p.cdp("Network.getResponseBody", { requestId: e.params.requestId });
-        out({ ev: "body", url, body: r.body, b64: r.base64Encoded ? 1 : 0 });
-      } catch {}
-    } else if (m === "Page.frameNavigated") {
+    if (m === "Page.frameNavigated") {
       const frame = e.params?.frame;
       if (frame && !frame.parentId) out({ ev: "navigated", url: frame.url });
+    } else if (m === "Page.navigatedWithinDocument") {
+      // SPA navigations (clicking a recommended video) fire only this one
+      if (!mainFrameId || e.params?.frameId === mainFrameId) out({ ev: "navigated", url: e.params?.url ?? "" });
     } else if (m === "Fetch.requestPaused") {
       const req = e.params;
-      let url = req.request.url;
-      try {
-        const u = new URL(url);
-        u.host = cfg.uposHost;
-        url = u.toString();
-      } catch {}
-      await p.cdp("Fetch.continueRequest", { requestId: req.requestId, url }).catch(() => {});
+      const url = req.request.url;
+      const atResponse = req.responseStatusCode !== undefined;
+      if (atResponse && (/seg\\.so/.test(url) || /\\/x\\/player\\/(wbi\\/)?v2\\?/.test(url))) {
+        try {
+          const r = await p.cdp("Fetch.getResponseBody", { requestId: req.requestId });
+          out({ ev: "body", url, body: r.body, b64: r.base64Encoded ? 1 : 0 });
+        } catch {}
+        await p.cdp("Fetch.continueRequest", { requestId: req.requestId }).catch(() => {});
+      } else if (cfg.uposHost && /upos-/.test(url)) {
+        let target = url;
+        try {
+          const u = new URL(url);
+          u.host = cfg.uposHost;
+          target = u.toString();
+        } catch {}
+        await p.cdp("Fetch.continueRequest", { requestId: req.requestId, url: target }).catch(() => {});
+      } else {
+        await p.cdp("Fetch.continueRequest", { requestId: req.requestId }).catch(() => {});
+      }
     }
   }
 }
@@ -236,6 +248,31 @@ async function run(cmd) {
   }
 }
 
+// ---- the event pump runs beside the command loop, but yields to commands ----
+// The ego runtime serializes page operations, so a long body transfer in the
+// pump would delay every command; commands come first, events right after.
+let busy = 0;
+const eventLoop = (async () => {
+  while (running) {
+    if (busy) {
+      await sleep(20);
+      continue;
+    }
+    try {
+      await handleEvents(page);
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      // a closed Page or a gone browser ends the bridge; the World hears "lost"
+      if (/closed|disconnect|target|session|not connected/i.test(msg)) {
+        out({ ev: "lost", reason: msg });
+        running = false;
+        return;
+      }
+    }
+    await sleep(cfg.eventTickMs);
+  }
+})();
+
 // ---- command loop: read only complete lines, keep the offset ----
 let offset = 0;
 while (running) {
@@ -253,18 +290,21 @@ while (running) {
         if (!line.trim()) continue;
         let cmd;
         try { cmd = JSON.parse(line); } catch { continue; }
+        const started = Date.now();
+        busy += 1;
         try {
           const value = await run(cmd);
-          out({ id: cmd.id, ok: true, value: value === undefined ? null : value });
+          out({ id: cmd.id, ok: true, value: value === undefined ? null : value, ms: Date.now() - started });
         } catch (err) {
-          out({ id: cmd.id, ok: false, error: String((err && err.message) || err) });
+          out({ id: cmd.id, ok: false, error: String((err && err.message) || err), ms: Date.now() - started });
+        } finally {
+          busy -= 1;
         }
         if (!running) break;
       }
     }
   }
   if (!running) break;
-  await handleEvents(page);
   await sleep(cfg.tickMs);
 }
 `;
@@ -285,6 +325,8 @@ export interface EgoBridgeOptions {
   onDanmaku: (list: Danmaku[]) => void;
   onSubtitleTracks: (cid: number, tracks: Array<{ lan: string; label: string; url: string }>) => void;
   onLost: () => void;
+  /** Optional timing of each command: time the World waited, and time the bridge spent running it. */
+  onCall?: (op: string, waitMs: number, execMs: number) => void;
 }
 
 /** The part of EgoBridge the engine uses; tests inject a fake. */
@@ -302,7 +344,7 @@ export class EgoBridge implements BridgeLike {
   private starting: Promise<void> | null = null;
   private stopping = false;
   private nextId = 1;
-  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly pending = new Map<number, { op: string; sentAt: number; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private resOffset = 0;
   private ready: { resolve: () => void; reject: (e: Error) => void } | null = null;
@@ -341,6 +383,7 @@ export class EgoBridge implements BridgeLike {
       resFile: this.resFile.replace(/\\/g, '/'),
       uposHost: this.opts.uposHost,
       tickMs: RES_POLL_MS,
+      eventTickMs: EVENT_TICK_MS,
     }), 'utf8');
 
     const url = pathToFileURL(this.scriptFile).href;
@@ -431,6 +474,7 @@ export class EgoBridge implements BridgeLike {
     if (!p) return;
     this.pending.delete(id);
     clearTimeout(p.timer);
+    this.opts.onCall?.(p.op, Date.now() - p.sentAt, Number(msg.ms ?? 0));
     if (msg.ok) p.resolve(msg.value ?? null);
     else p.reject(new BrowserRefusal(String(msg.error ?? 'ego 命令失败')));
   }
@@ -469,7 +513,7 @@ export class EgoBridge implements BridgeLike {
         this.pending.delete(id);
         reject(new BrowserRefusal(`ego 命令 ${op} 超时（${Math.round(timeoutMs / 1000)} 秒）`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { op, sentAt: Date.now(), resolve, reject, timer });
       try {
         const fd = openSync(this.cmdFile, 'a');
         try {
@@ -612,12 +656,18 @@ export class EgoVideoBrowser implements BrowserEngine {
   }
 
   private async injectJar(bridge: BridgeLike): Promise<void> {
+    const cookies: Array<Record<string, unknown>> = [];
     for (const c of this.opts.jar.load()) {
       if (!c?.name || !c?.value || !c?.domain) continue;
       const expires = c.expires ? Number(c.expires) : 0;
       if (c.expires && (!Number.isFinite(expires) || expires <= 0)) continue;
-      const cookie = { name: String(c.name), value: String(c.value), domain: String(c.domain), path: String(c.path || '/'), secure: Boolean(c.secure), httpOnly: Boolean(c.httpOnly), ...(c.expires ? { expires } : {}) };
-      await bridge.call('cdp', { method: 'Network.setCookies', params: { cookies: [cookie] } }).catch(() => {});
+      cookies.push({ name: String(c.name), value: String(c.value), domain: String(c.domain), path: String(c.path || '/'), secure: Boolean(c.secure), httpOnly: Boolean(c.httpOnly), ...(c.expires ? { expires } : {}) });
+    }
+    // One round trip per chunk, not per cookie: over the ego bridge every call
+    // crosses a process boundary.
+    const CHUNK = 50;
+    for (let i = 0; i < cookies.length; i += CHUNK) {
+      await bridge.call('cdp', { method: 'Network.setCookies', params: { cookies: cookies.slice(i, i + CHUNK) } }).catch(() => {});
     }
   }
 

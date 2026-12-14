@@ -22,14 +22,17 @@ import { checkForUpdate } from './update-check.ts';
 import { SelfWatch } from './selfwatch.ts';
 import { Share } from './share.ts';
 import { Notifier } from './notify.ts';
-import { BrowserRefusal, VideoBrowser, type ListEntry, type Playback, type SubtitleTrack, type VideoInfo } from './browser.ts';
+import { BrowserRefusal, VideoBrowser, type BrowserEngine, type ListEntry, type Playback, type SubtitleTrack, type VideoInfo } from './browser.ts';
+import { EgoVideoBrowser } from './ego.ts';
+import { PlaywrightBrowser } from './playwright.ts';
+import { runBrowserUseAgent } from './agent.ts';
 import { readPage, resolveUseLogin, validatePublicUrl, type PageDigest } from './read-page.ts';
 import { httpRead, type HttpDigest } from './http-read.ts';
 import { downloadImages, MAX_TOTAL_IMAGE_BYTES } from './images.ts';
 import { readInbox, renderInbox } from './inbox.ts';
 import { listDmSessions, readDmMessages, renderDmList, renderDmMessages, sendDm } from './dm.ts';
 import { CookieJar, QrLogin, type Identity } from './login.ts';
-import { DanmakuPool, spread, subtitlesBetween, type SubtitleLine } from './danmaku.ts';
+import { DanmakuPool, spread, subtitlesBetween, type Danmaku, type SubtitleLine } from './danmaku.ts';
 import { cellSpans, describeEvents, dhash, gridFor, meanAbsDiff, renderStoryboard, selectFrames, type FrameMeta } from './capture.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
@@ -74,7 +77,7 @@ export class BiliVideoProWorld implements World {
   private share: Share | null = null;
   /* dsh:share */
   private readonly qr: QrLogin;
-  private readonly browser: VideoBrowser;
+  private readonly browser: BrowserEngine;
   private identity: Identity = { isLogin: false };
   /** SESSDATA the identity was read for; a different value means somebody signed in or out. */
   private sessdata = '';
@@ -144,16 +147,22 @@ export class BiliVideoProWorld implements World {
         this.lastHarvestAt = Date.now();
       },
     });
-    this.browser = new VideoBrowser({
+    const browserOpts = {
       cfg: opts.cfg,
       dataDir: opts.dataDir,
       jar: this.jar,
       log: () => this.log,
-      onNavigated: (url, byWorld) => this.onNavigated(url, byWorld),
+      onNavigated: (url: string, byWorld: boolean) => this.onNavigated(url, byWorld),
       onLost: () => this.onBrowserLost(),
-      onDanmaku: (list) => { this.danmaku.add(list); },
-      onSubtitleTracks: (cid, tracks) => { if (!this.video || this.video.cid === cid) this.subtitleTracks = tracks; },
-    });
+      onDanmaku: (list: Danmaku[]) => { this.danmaku.add(list); },
+      onSubtitleTracks: (cid: number, tracks: SubtitleTrack[]) => { if (!this.video || this.video.cid === cid) this.subtitleTracks = tracks; },
+    };
+    const engine = opts.cfg.browser.engine;
+    this.browser = engine === 'ego'
+      ? new EgoVideoBrowser(browserOpts)
+      : engine === 'playwright'
+        ? new PlaywrightBrowser(browserOpts)
+        : new VideoBrowser(browserOpts);
   }
 
   /** 打一条巡检日志：开关和级别每次都从活配置读，改完立刻生效。 */
@@ -696,6 +705,7 @@ export class BiliVideoProWorld implements World {
     const off = new Set<string>();
     if (this.cfg.inbox?.enabled === false) off.add('bvp_inbox');
     if (this.cfg.readPage?.enabled === false) off.add('bvp_read_page');
+    if (this.cfg.agent?.enabled !== true) off.add('bvp_agent');
     const decls = off.size ? BILI_VIDEO_PRO_TOOL_DECLS.filter((d) => !off.has(d.name)) : BILI_VIDEO_PRO_TOOL_DECLS;
     const handlers: Record<string, (args: Args) => Promise<ToolOutcome>> = {
       bvp_browser: async (a) => ({ text: a.action === 'close' ? await this.closeBrowser('bot') : await this.openBrowser('bot') }),
@@ -720,6 +730,7 @@ export class BiliVideoProWorld implements World {
       bvp_inbox: (a) => this.inboxTool(a),
     bvp_dm: (a) => this.dmTool(a),
       bvp_approve: (a) => this.approveTool(a),
+      bvp_agent: (a) => this.runAgent(a),
       bvp_share: async (a) => this.shareVideo(a),
       bvp_watch_now: async (a) => {
         const mode = a.mode === 'frames' ? 'frames' : a.mode === 'text' ? 'text' : undefined
@@ -738,7 +749,7 @@ export class BiliVideoProWorld implements World {
         try {
           // open and search bring the window up themselves; the rest work on a page that is already there
           // 2026-10-31：bvp_related 现在没窗口也能用（走接口），别再拦它。
-          if (this.mode === 'idle' && !['bvp_browser', 'bvp_open', 'bvp_search', 'bvp_related', 'bvp_share', 'bvp_watch_now', 'bvp_read_page', 'bvp_inbox', 'bvp_dm'].includes(decl.name)) {
+          if (this.mode === 'idle' && !['bvp_browser', 'bvp_open', 'bvp_search', 'bvp_related', 'bvp_share', 'bvp_watch_now', 'bvp_read_page', 'bvp_inbox', 'bvp_dm', 'bvp_agent'].includes(decl.name)) {
             return { text: `[${decl.name} 没执行] 这个工具需要已经打开的页面：先用 bvp_open 打开一条，或者 bvp_browser open。`, failed: true };
           }
           const out = await handlers[decl.name](args);
@@ -1313,6 +1324,35 @@ export class BiliVideoProWorld implements World {
     if (text === null) return { text: `没有 ${bvid} 的待批评论。`, failed: true };
     const r = await (this.share?.comment(bvid, text, undefined, undefined, true) ?? Promise.resolve('分享模块没初始化'));
     return { text: `[已批准] ${r}` };
+  }
+
+  /**
+   * bvp_agent：把一条高层任务交给 browser-use 代理，在陪看窗口里执行。
+   * 代理通过 CDP 接管同一只浏览器；没有 CDP 地址的引擎（ego / Firefox / WebKit）直接说明不可用。
+   */
+  private async runAgent(args: Args): Promise<ToolOutcome> {
+    const agentCfg = this.cfg.agent;
+    if (!agentCfg || agentCfg.enabled !== true) {
+      return { text: '[Agent 没执行] 先在设置 → 陪看 → Agent 里开启 Agent 能力，并填好模型密钥。', failed: true };
+    }
+    const task = String(args.task ?? '').trim();
+    if (!task) return { text: '[Agent 没执行] task 不能为空。', failed: true };
+    if (!this.browser.connected) {
+      try {
+        await this.openBrowser('bot');
+      } catch (err) {
+        return { text: `[Agent 没执行] 浏览器没开起来：${(err as Error).message}`, failed: true };
+      }
+    }
+    const cdpUrl = this.browser.cdpEndpoint?.() ?? null;
+    if (!cdpUrl) {
+      return { text: '[Agent 没执行] 当前浏览器引擎不提供调试地址（ego / Firefox / WebKit 不行）；换成 chrome 或 playwright-chromium 引擎再用。', failed: true };
+    }
+    const started = Date.now();
+    this.ev({ ev: 'agent.run', where: 'browser-use', note: task.slice(0, 60) });
+    const out = await runBrowserUseAgent({ task, cdpUrl, settings: agentCfg, maxSteps: Number(args.maxSteps) });
+    this.ev({ ev: 'agent.done', lvl: out.ok ? 'info' : 'warn', ms: Date.now() - started, where: 'browser-use', note: out.ok ? 'ok' : out.text.slice(0, 80) });
+    return out.ok ? { text: out.text } : { text: out.text, failed: true };
   }
 
   /**

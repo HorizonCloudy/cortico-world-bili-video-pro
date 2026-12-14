@@ -96,18 +96,8 @@ export class CookieJar {
    * 回收范围收窄之后，之前误收进来的 passer-by 站（msn.cn / 网易云 / passport.baidu.com）要清掉。
    */
   keepDomains(allow: readonly string[]): number {
-    const wants = (domain: string): boolean => {
-      const host = domain.replace(/^\./, '').toLowerCase();
-      if (/(^|\.)bilibili\.com$/.test(host) || /(^|\.)b23\.tv$/.test(host)) return true;
-      return allow.some((d) => {
-        const want = String(d).replace(/^\./, '').trim().toLowerCase();
-        if (!want) return false;
-        // 父域也留（贴吧要 .baidu.com 的 BAIDUID）
-        return host === want || host.endsWith('.' + want) || want.endsWith('.' + host);
-      });
-    };
     const before = this.load();
-    const after = before.filter((c) => wants(c.domain));
+    const after = before.filter((c) => wantsCookieDomain(c.domain, allow));
     if (after.length !== before.length) this.save(after);
     return before.length - after.length;
   }
@@ -155,6 +145,21 @@ export class CookieJar {
 
 function isBiliDomain(domain: string): boolean {
   return domain.replace(/^\./, '').toLowerCase() === BILI_DOMAIN || domain.toLowerCase().endsWith(`.${BILI_DOMAIN}`);
+}
+
+/**
+ * Whether a cookie domain belongs in the harvest: Bilibili's own (bilibili.com,
+ * b23.tv) or one of the allowed sites. Parent domains are kept too (tieba needs
+ * .baidu.com's BAUID, not only tieba.baidu.com's).
+ */
+export function wantsCookieDomain(domain: string, allow: readonly string[]): boolean {
+  const host = domain.replace(/^\./, '').toLowerCase();
+  if (/(^|\.)bilibili\.com$/.test(host) || /(^|\.)b23\.tv$/.test(host)) return true;
+  return allow.some((d) => {
+    const want = String(d).replace(/^\./, '').trim().toLowerCase();
+    if (!want) return false;
+    return host === want || host.endsWith(`.${want}`) || want.endsWith(`.${host}`);
+  });
 }
 
 /** Would a request to `host` carry this cookie? (The jar only ever holds Bilibili's.) */

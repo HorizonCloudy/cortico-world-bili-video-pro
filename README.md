@@ -51,11 +51,42 @@ npm install cortico-world-bili-video-pro
 
 运行时依赖：
 
-- `puppeteer-core`：驱动本机 Chrome / Edge（只在「一起看」时用到）
+- `puppeteer-core`：驱动本机 Chrome / Edge（只在「一起看」时用到；用 ego 引擎时不需要它）
+- `playwright`：兼容模式的内核驱动（`browser.engine=playwright` 时用；Firefox/WebKit 内核要自行安装）
 - `qrcode`：扫码登录时生成二维码
 - `@ffmpeg-installer/ffmpeg`：抽帧用的 ffmpeg，**包内自带**，装上就有，不用自己装
 
 抽帧时找 ffmpeg 的顺序是：公共配置里的「ffmpeg 路径」→ 包内自带的那份 → 常见安装路径 → PATH 里的 `ffmpeg`。找不到时自看会报「抽帧失败」，不会静默跳过。**不要把 ffmpeg 填进「浏览器程序」那一栏**——那是给浏览器用的，填了 ffmpeg 就起不来窗口（旧版 0.1.1 的说明是错的，0.1.2 起改掉了）。
+
+### 用 ego 浏览器当引擎（可选）
+
+「一起看」的窗口默认用本机 Chrome / Edge。如果你装了 [ego lite](https://lite.ego.app/)，可以在配置里把「浏览器引擎」改成 `ego`，窗口就由 ego 来开：
+
+- Agent 在 ego 里自己的 Space 干活，你在自己的 Space 浏览，互不抢标签页。
+- 登录态是 ego 自己的：在 ego 窗口里登录一次 B 站，之后一直有效。
+- 「浏览器程序 / 资料目录 / 接管已开的浏览器 / 窗口大小位置」这几项在 ego 模式下不生效。
+- 「ego-browser 命令」留空会自动找（PATH → ego 安装目录）；ego 没装好时会给出明确报错。
+- 读网页（`bvp_read_page`）在 ego 模式下只走后台 HTTP 路径，不开浏览器兜底。
+
+### 用 Playwright 跑兼容模式（可选）
+
+把「浏览器引擎」改成 `playwright`，就可以选内核：`chromium`（默认，复用本机 Chrome/Edge）、`firefox`、`webkit`。后两者要先装内核：
+
+```bash
+npx playwright install firefox webkit
+```
+
+除了 ego 的限制之外，Playwright 模式支持读网页的隐身/登录两种上下文；`uposHost` 分片镜像也照常生效。
+
+### Agent 能力：browser-use（可选）
+
+`bvp_agent` 让 [browser-use](https://github.com/browser-use/browser-use) 代理在陪看窗口里执行高层任务（它通过 CDP 接管同一个窗口）。需要：
+
+- Python 3.11+，并 `pip install 'browser-use==1.0.12'`
+- 在设置 → 陪看 → Agent 里开启，填模型密钥（或设环境变量 `BROWSER_USE_API_KEY`）
+- 引擎是 `chrome` 或 `playwright` + `chromium`（ego / Firefox / WebKit 没有可用的 CDP 地址）
+
+任务在后台跑，最长到你配置的超时时间；窗口里能看到它的操作。
 
 ## 先不装也能跑
 
@@ -231,6 +262,9 @@ npm run demo -- watch --mode frames --bvid BV1GJ411x7h7 --frames 3
 - 同时开着多个 B 站视频标签时，扩展只认最新创建的那个；想看另一条，先把旧的关掉或只留一个标签。
 - 字幕、热评、高画质要登录才有。登录一次即可：扫码，或在 B 站窗口里登录，cookie 会自动收回来。
 - 读网页后台被登录/人机验证拦住时，得主人去那只 B 站浏览器里处理；她不会为了过验证自己弹窗口。
+- ego 引擎下：窗口归 ego 应用管理（大小/位置不可设）；读网页不开浏览器兜底；ego 应用没装或不在运行时「一起看」会直接报错。
+- Playwright 兼容模式下：Firefox/WebKit 要先 `npx playwright install`；WebKit 在部分 Windows 环境上可能加载不了页面（Chromium/Firefox 已实测正常）。
+- Agent（`bvp_agent`）只在能提供 CDP 地址的引擎下可用（chrome / playwright-chromium），且需要本机 Python 和模型密钥。
 
 ## 开发
 

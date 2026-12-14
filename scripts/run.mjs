@@ -8,6 +8,7 @@
  *   npm run demo -- watch --mode text --bvid BV1xx411c7mD
  *   npm run demo -- watch --mode text --keyword 鲸鱼娘
  *   npm run demo -- watch --mode frames --bvid BV1xx411c7mD --frames 3
+ *   npm run demo -- watch --mode text --bvid BV1xx411c7mD --engine ego   （用 ego 浏览器引擎）
  *
  * 为什么要有它：这个包本来是给宿主装载的 World，没有宿主就什么都干不了。这里用一个小假宿主
  * 把 start() / 工具调用 / 事件推送跑一遍，所以「能不能用」不用等装进桌宠才知道。
@@ -69,6 +70,10 @@ function makeHost() {
 function makeWorld() {
   mkdirSync(dataDir, { recursive: true })
   const cfg = structuredClone(BILI_VIDEO_PRO_DEFAULTS)
+  // --engine ego|playwright|chrome：换浏览器引擎（默认 chrome）
+  if (flags.engine === 'ego' || flags.engine === 'chrome' || flags.engine === 'playwright') cfg.browser.engine = flags.engine
+  // --pw-browser firefox|webkit|chromium：兼容模式用哪种内核
+  if (flags['pw-browser'] === 'firefox' || flags['pw-browser'] === 'webkit' || flags['pw-browser'] === 'chromium') cfg.browser.playwrightBrowser = flags['pw-browser']
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
   return { world: BILI_VIDEO_PRO.create({ cfg, timezone, dataDir }), cfg }
 }

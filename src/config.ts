@@ -6,8 +6,14 @@ export const BILI_VIDEO_PRO_ID = 'bili-video-pro';
 
 export interface BiliVideoProConfigSection extends WorldSection {
   browser: {
+    /** Which browser engine drives the window: Chrome/Edge over CDP, ego lite through its agent CLI, or Playwright. */
+    engine: 'chrome' | 'ego' | 'playwright';
+    /** Playwright's browser when engine is playwright: Chromium, Firefox or WebKit. */
+    playwrightBrowser: 'chromium' | 'firefox' | 'webkit';
     /** Empty: the first Chrome or Edge found in the usual install places. */
     executableFile: string;
+    /** The ego-browser command. Empty: PATH, then the ego install directory. */
+    egoCommand: string;
     /** The launched browser's profile directory. Empty: `bili-video-pro/browser` in the data directory. */
     profileDir: string;
     /** Attach to a browser already started with --remote-debugging-port instead of launching one. */
@@ -22,6 +28,18 @@ export interface BiliVideoProConfigSection extends WorldSection {
      * `upos-hz-mirrorakam.akamaized.net` outside China. Empty: the player's own choice.
      */
     uposHost: string;
+  };
+  agent: {
+    /** Whether bvp_agent is registered. */
+    enabled: boolean;
+    /** Empty: `python` on Windows, `python3` elsewhere. */
+    pythonCommand: string;
+    /** browser-use model string; empty uses its default (bu-4.0). */
+    model: string;
+    /** Model key; empty falls back to BROWSER_USE_API_KEY in the environment. */
+    apiKey: string;
+    maxSteps: number;
+    timeoutMs: number;
   };
   playback: {
     /** Playback not advancing this long while not paused is reported as a stall. */
@@ -198,7 +216,8 @@ export interface BiliVideoProConfigSection extends WorldSection {
 
 export const BILI_VIDEO_PRO_DEFAULTS: BiliVideoProConfigSection = {
   enabled: false,
-  browser: { executableFile: '', profileDir: '', cdpUrl: '', windowWidth: 1280, windowHeight: 720, windowLeft: 0, windowTop: 0, uposHost: '' },
+  browser: { engine: 'chrome', playwrightBrowser: 'chromium', executableFile: '', egoCommand: '', profileDir: '', cdpUrl: '', windowWidth: 1280, windowHeight: 720, windowLeft: 0, windowTop: 0, uposHost: '' },
+  agent: { enabled: false, pythonCommand: '', model: '', apiKey: '', maxSteps: 12, timeoutMs: 300000 },
   playback: { stallSec: 6, stopAtEnd: true },
   observe: {
     minIntervalSec: 5,
@@ -284,9 +303,12 @@ export const BILI_VIDEO_PRO_BROWSER_GROUP: ConfigGroup = {
     description: '浏览器程序、资料目录、接管方式与视频分片 CDN 主机。',
     properties: {
       [`${K}.common.ffmpegPath`]: { type: 'string', title: 'ffmpeg 路径（可选）', description: '留空就用包里自带的那份（2018 年构建，抽 B 站常见的 h264/vp9 够用），不用管。想换成自己电脑上更新的 ffmpeg 才填这里——填了**优先用你填的这条**，填错（文件不存在）会直接报错，不会偷偷退回包内那份。这里填 ffmpeg 的可执行文件路径（也可以填它所在的文件夹）。' },
-      [`${K}.browser.executableFile`]: { type: 'string', title: '浏览器程序', description: '留空自动找 Chrome 或 Edge。只影响「一起看」。' },
-      [`${K}.browser.profileDir`]: { type: 'string', title: '浏览器资料目录', description: '留空用数据目录下的 bili-video-pro/browser。' },
-      [`${K}.browser.cdpUrl`]: { type: 'string', title: '接管已开的浏览器', description: '填调试地址（如 http://127.0.0.1:9333）就不自己启动浏览器。' },
+      [`${K}.browser.engine`]: { type: 'string', enum: ['chrome', 'ego', 'playwright'], title: '浏览器引擎', description: 'chrome=本机 Chrome/Edge（默认）；ego=ego lite 浏览器（需先装好 ego，走它的 agent 接口）；playwright=兼容模式，可跑 Chromium / Firefox / WebKit。ego 模式下「浏览器程序 / 资料目录 / 接管已开的浏览器 / 窗口大小位置」不生效，登录态用 ego 自己的。' },
+      [`${K}.browser.playwrightBrowser`]: { type: 'string', enum: ['chromium', 'firefox', 'webkit'], title: '兼容模式的浏览器', description: '引擎选 playwright 时用哪种内核。Firefox / WebKit 需要先运行 npx playwright install firefox webkit；Chromium 默认复用本机 Chrome/Edge。' },
+      [`${K}.browser.egoCommand`]: { type: 'string', title: 'ego-browser 命令', description: '留空自动找：PATH → ego 安装目录。引擎选 ego 时才用。' },
+      [`${K}.browser.executableFile`]: { type: 'string', title: '浏览器程序', description: '留空自动找 Chrome 或 Edge。只影响「一起看」，且只在 chrome 引擎下生效。' },
+      [`${K}.browser.profileDir`]: { type: 'string', title: '浏览器资料目录', description: '留空用数据目录下的 bili-video-pro/browser。只在 chrome 引擎下生效。' },
+      [`${K}.browser.cdpUrl`]: { type: 'string', title: '接管已开的浏览器', description: '填调试地址（如 http://127.0.0.1:9333）就不自己启动浏览器。只在 chrome 引擎下生效。' },
       [`${K}.browser.uposHost`]: { type: 'string', title: '视频分片 CDN 主机', description: '填了就把 upos-*.bilivideo.com 的分片请求改到这个主机；留空由播放器自己选。' },
     },
   },
@@ -456,6 +478,25 @@ export const BILI_VIDEO_PRO_READ_PAGE_GROUP: ConfigGroup = {
   },
 }
 
+/** browser-use Agent 支线：在陪看窗口里跑高层任务。 */
+export const BILI_VIDEO_PRO_AGENT_GROUP: ConfigGroup = {
+  id: `world:${BILI_VIDEO_PRO_ID}:agent`,
+  owner: `world:${BILI_VIDEO_PRO_ID}`,
+  schema: {
+    type: 'object',
+    title: '陪看 · Agent（browser-use）',
+    description: '让 browser-use 代理在陪看窗口里协助完成任务：需要 Python 3.11+、browser-use 和模型密钥。',
+    properties: {
+      [`${K}.agent.enabled`]: { type: 'boolean', title: '开启 Agent 能力', 'x-hot': HOT, description: '关掉后 bvp_agent 不注册。只在 chrome / playwright-chromium 引擎下可用（Agent 需要 CDP 地址）。' },
+      [`${K}.agent.pythonCommand`]: { type: 'string', title: 'Python 命令', description: '留空自动：Windows 用 python，其它系统用 python3。' },
+      [`${K}.agent.model`]: { type: 'string', title: '模型', description: 'browser-use 的模型名（如 bu-4.0-mini）。留空用它默认的 bu-4.0。' },
+      [`${K}.agent.apiKey`]: { type: 'string', title: '模型密钥', 'x-hot': HOT, description: 'Browser Use 的 API Key（bu_...）。留空则读环境变量 BROWSER_USE_API_KEY。' },
+      [`${K}.agent.maxSteps`]: { type: 'integer', title: '最多几步', minimum: 1, maximum: 50, 'x-suffix': '步', description: '一次 Agent 任务的动作上限，默认 12。' },
+      [`${K}.agent.timeoutMs`]: { type: 'integer', title: '超时', minimum: 10000, maximum: 1800000, 'x-suffix': '毫秒', description: '一次 Agent 任务最多跑多久，默认 300000（5 分钟），超时会被终止。' },
+    },
+  },
+}
+
 /** 兼容旧引用：主组仍叫这个名字。 */
 export const BILI_VIDEO_PRO_CONFIG_GROUPS: ConfigGroup[] = [
   BILI_VIDEO_PRO_CONFIG_GROUP,
@@ -468,4 +509,5 @@ export const BILI_VIDEO_PRO_CONFIG_GROUPS: ConfigGroup[] = [
   BILI_VIDEO_PRO_WATCH_FRAME_GROUP,
   BILI_VIDEO_PRO_WATCH_OVERLAY_GROUP,
   BILI_VIDEO_PRO_READ_PAGE_GROUP,
+  BILI_VIDEO_PRO_AGENT_GROUP,
 ]

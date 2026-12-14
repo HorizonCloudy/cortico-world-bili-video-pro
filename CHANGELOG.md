@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布
+
+**新增 ego 引擎、Playwright 兼容引擎和 browser-use Agent 支线。** 「一起看」的浏览器窗口现在可以跑在多种浏览器上，并且能让 Agent 在同一个窗口里帮忙干活。
+
+- **ego 引擎**（`browser.engine=ego`）：通过 ego lite 的 agent 接口（`ego-browser`）驱动。Agent 在 ego 自己的 Space 里工作，不抢你的标签页；登录态用 ego 自己的。`browser.egoCommand` 留空自动找 PATH 和安装目录。
+  - 限制：「浏览器程序 / 资料目录 / 接管已开的浏览器 / 窗口大小位置」不生效；读网页的浏览器兜底不可用（走后台 HTTP 读取）。
+- **Playwright 引擎**（`browser.engine=playwright`）：兼容 Chromium / Firefox / WebKit（`browser.playwrightBrowser` 选内核）。Chromium 默认复用本机 Chrome/Edge，Firefox/WebKit 需要先 `npx playwright install firefox webkit`。
+- **browser-use Agent 支线**（`bvp_agent`）：在陪看窗口里跑高层网页任务。需要开启 Agent 能力、配置模型密钥，并且当前引擎能提供 CDP 地址（chrome / playwright-chromium）。Python 3.11+、`pip install 'browser-use==1.0.12'`。
+- 开发调试：`npm run demo -- watch --mode text --bvid BV... --engine ego|playwright --pw-browser firefox`。
+
 ## 0.3.9 — 2026-12-09
 
 **评论历史时间改为本地时区。**

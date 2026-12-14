@@ -386,8 +386,8 @@ export class PlaywrightBrowser implements BrowserEngine {
     return this.evalExpr<{ jpeg: string; width: number; height: number; t: number } | null>(callExpr(LOOK_FRAME, maxW, maxH, quality, region ?? null)).catch(() => null);
   }
 
-  montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number): Promise<{ jpeg: string; failedCells: number } | null> {
-    return this.evalExpr<{ data: string; failed: number } | null>(callExpr(MONTAGE, [cells, cols, rows, cellW, cellH, quality]), '拼图')
+  montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number, labels: readonly string[] = []): Promise<{ jpeg: string; failedCells: number } | null> {
+    return this.evalExpr<{ data: string; failed: number } | null>(callExpr(MONTAGE, [cells, cols, rows, cellW, cellH, quality, labels]), '拼图')
       .then((out) => (out && out.data && out.data.length >= 100 ? { jpeg: out.data, failedCells: out.failed } : null))
       .catch(() => null);
   }

@@ -14,7 +14,7 @@ import type { BiliVideoProConfigSection } from './config.ts';
 import { cookieFromDevtools, cookieFromDevtoolsAny, type CookieJar, type StoredCookie } from './login.ts';
 import { decodeDanmakuSegment, parseSubtitle, type Danmaku, type SubtitleLine } from './danmaku.ts';
 import { cookieHeaderFor as cookieHeader } from './http-read.ts';
-import { LOOK_FRAME, READ_COMMENTS, SAMPLE_FRAME } from './page-scripts.ts';
+import { LOOK_FRAME, MONTAGE, READ_COMMENTS, SAMPLE_FRAME } from './page-scripts.ts';
 import { resolveBrowserExecutable } from './platform.ts';
 
 const NAV_TIMEOUT_MS = 30_000;
@@ -132,7 +132,7 @@ export interface BrowserEngine {
   seek(sec: number): Promise<void>;
   sample(cellLong: number, cellShort: number, quality: number): Promise<Sample | null>;
   frame(maxW: number, maxH: number, quality: number, region?: { x: number; y: number; width: number; height: number }): Promise<{ jpeg: string; width: number; height: number; t: number } | null>;
-  montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number): Promise<{ jpeg: string; failedCells: number } | null>;
+  montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number, labels?: readonly string[]): Promise<{ jpeg: string; failedCells: number } | null>;
   fetchSubtitle(url: string): Promise<SubtitleLine[]>;
   screenshot(quality: number): Promise<{ jpeg: Uint8Array; title: string; url: string }>;
   scrollScreens(n: number): Promise<{ y: number; height: number }>;
@@ -755,40 +755,18 @@ export class VideoBrowser implements BrowserEngine {
    *   ② 返回带失败格数的对象，world 层按失败数分流（全失败不推、部分失败注明）；
    *   ③ 输出 <100 字节视为失败，空串拦死。
    */
-  async montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number): Promise<{ jpeg: string; failedCells: number } | null> {
+  async montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number, labels: readonly string[] = []): Promise<{ jpeg: string; failedCells: number } | null> {
     // 2026-12-06（EEMPTY×108 根因）：同 sample——page 死引用时走 ensure() 自动重连。
     const page = await this.ensure();
     if (!page) return null;
     // 2026-12-06 deep-night: locate EEMPTY - log cells count and first-cell length at entry
     this.opts.log()?.info(`bili-video-pro montage entry: cells=${cells.length} first=${cells[0]?.length ?? 0}`);
-    // 2026-12-06：evaluate 体改为字符串模板（SAMPLE_FRAME 模式）——EEMPTY 真凶是 TS 编译器
+    // 2026-12-06：evaluate 体用共享字符串模板（SAMPLE_FRAME 模式）——EEMPTY 真凶是 TS 编译器
     // 给 evaluate 回调里的内嵌函数插了 __name 辅助、页面上下文没有它，一执行就 ReferenceError。
     // 注意：puppeteer 的 evaluate 字符串形式不能带额外参数（后续参数被忽略）——
     // 参数必须 JSON 内联进表达式本体（SAMPLE_FRAME 的 cellLong 等就是这么内联的）。
-    const argsJson = JSON.stringify([cells, cols, rows, cellW, cellH, quality]);
-    const out = await page.evaluate(`(([jpegs, nc, nr, w, h, q]) => (async () => {
-      const c = document.createElement('canvas');
-      c.width = nc * w; c.height = nr * h;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, c.width, c.height);
-      let failed = 0;
-      const drawOne = (src, i) => new Promise((res) => {
-        const im = new Image();
-        im.onload = () => { ctx.drawImage(im, (i % nc) * w, Math.floor(i / nc) * h, w, h); res(true); };
-        im.onerror = () => res(false);
-        im.src = 'data:image/jpeg;base64,' + src;
-      });
-      await Promise.all(jpegs.map(async (src, i) => {
-        const ok = await drawOne(src, i);
-        if (!ok) {
-          const ok2 = await drawOne(src, i);
-          if (!ok2) failed += 1;
-        }
-      }));
-      const data = c.toDataURL('image/jpeg', q).split(',')[1] || '';
-      return { data, failed };
-    })())(${argsJson})`).catch((err) => {
+    const argsJson = JSON.stringify([cells, cols, rows, cellW, cellH, quality, labels]);
+    const out = await page.evaluate(`(${MONTAGE})(${argsJson})`).catch((err) => {
       this.opts.log()?.warn('bili-video-pro montage evaluate 异常', { message: String(err?.message ?? err).slice(0, 200) });
       return null;
     }) as { data: string; failed: number } | null;

@@ -620,7 +620,7 @@ export class BiliVideoProWorld implements World {
       const grid = gridFor(pick.length);
       // cells share the newest frame's orientation; an odd one out is scaled into it
       const newest = pick[pick.length - 1];
-      const m = await this.browser.montage(pick.map((c) => c.jpeg), grid.cols, grid.rows, newest.w, newest.h, o.jpegQuality);
+      const m = await this.browser.montage(pick.map((c) => c.jpeg), grid.cols, grid.rows, newest.w, newest.h, o.jpegQuality, pick.map((c, i) => `#${i + 1} ${fmt(c.t)}`));
       if (!m) {
         this.ev({ ev: 'frame.fail', lvl: 'warn', ms: Date.now() - started, code: 'EEMPTY', where: 'montage', note: '拼图没出来' });
         return null;

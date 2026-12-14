@@ -769,8 +769,8 @@ export class EgoVideoBrowser implements BrowserEngine {
     return this.evalExpr<{ jpeg: string; width: number; height: number; t: number } | null>(`(${LOOK_FRAME})(${maxW}, ${maxH}, ${quality}, ${JSON.stringify(region ?? null)})`).catch(() => null);
   }
 
-  montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number): Promise<{ jpeg: string; failedCells: number } | null> {
-    const args = JSON.stringify([cells, cols, rows, cellW, cellH, quality]);
+  montage(cells: readonly string[], cols: number, rows: number, cellW: number, cellH: number, quality: number, labels: readonly string[] = []): Promise<{ jpeg: string; failedCells: number } | null> {
+    const args = JSON.stringify([cells, cols, rows, cellW, cellH, quality, labels]);
     return this.evalExpr<{ data: string; failed: number } | null>(`(${MONTAGE})(${args})`, 30_000)
       .then((out) => (out && out.data && out.data.length >= 100 ? { jpeg: out.data, failedCells: out.failed } : null))
       .catch(() => null);

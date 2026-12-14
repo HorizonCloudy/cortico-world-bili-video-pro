@@ -80,8 +80,8 @@ export const LOOK_FRAME = `(mw, mh, q, r) => {
   return { jpeg: (c.toDataURL('image/jpeg', q).split(',')[1]) || '', width: w, height: h, t: v.currentTime };
 }`;
 
-/** Lays cell JPEGs into a row-major grid and returns the grid JPEG. */
-export const MONTAGE = `(([jpegs, nc, nr, w, h, q]) => (async () => {
+/** Lays cell JPEGs into a row-major grid, one info label per cell, and returns the grid JPEG. */
+export const MONTAGE = `(([jpegs, nc, nr, w, h, q, labels]) => (async () => {
   const c = document.createElement('canvas');
   c.width = nc * w; c.height = nr * h;
   const ctx = c.getContext('2d');
@@ -101,6 +101,23 @@ export const MONTAGE = `(([jpegs, nc, nr, w, h, q]) => (async () => {
       if (!ok2) failed += 1;
     }
   }));
+  // info layer: cell index and video time, top-left so baked-in subtitles stay readable
+  if (Array.isArray(labels)) {
+    const fs = Math.max(9, Math.min(16, Math.round(h * 0.16)));
+    const pad = Math.max(3, Math.round(fs * 0.35));
+    ctx.font = '600 ' + fs + 'px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textBaseline = 'middle';
+    labels.forEach((text, i) => {
+      if (!text) return;
+      const x = (i % nc) * w + pad;
+      const y = Math.floor(i / nc) * h + pad;
+      const tw = ctx.measureText(String(text)).width;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(x, y, tw + pad * 2, fs + pad * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(String(text), x + pad, y + pad + fs / 2);
+    });
+  }
   const data = c.toDataURL('image/jpeg', q).split(',')[1] || '';
   return { data, failed };
 })())`;

@@ -78,7 +78,9 @@ npx playwright install firefox webkit
 
 除了 ego 的限制之外，Playwright 模式支持读网页的隐身/登录两种上下文；`uposHost` 分片镜像也照常生效。
 
-### Agent 能力：browser-use（可选）
+### Agent 能力：browser-use（实验性，非陪看核心）
+
+> 这是实验性内容，不属于陪看的主线能力：默认关闭，接口可能变，也不保证在每台机器上都能跑。
 
 `bvp_agent` 让 [browser-use](https://github.com/browser-use/browser-use) 代理在陪看窗口里执行高层任务（它通过 CDP 接管同一个窗口）。需要：
 

@@ -28,7 +28,7 @@ export const BILI_VIDEO_PRO: WorldDefinition<BiliVideoProConfigSection> = {
       bvp_read_page: { zh: '读一个网页的正文;先在后台读,读不了再请主人登录。', en: 'Reads a web page in the background and asks the owner to sign in when it cannot.' },
       bvp_inbox: { zh: '读 B 站「回复我的」,带未读数。', en: 'Reads the bilibili "replies to me" feed, with the unread count.' },
       bvp_approve: { zh: '主人批准/拒绝一条待发的评论（评论请示开着时用）。', en: 'The owner approves or rejects a pending comment (when comment approval is on).' },
-      bvp_agent: { zh: '让 browser-use 代理在陪看窗口里执行一个高层网页任务。', en: 'Runs a high-level browser task with the browser-use agent inside the bilibili window.' },
+      bvp_agent: { zh: '【实验性 · 非陪看核心】让 browser-use 代理在陪看窗口里执行一个高层网页任务。', en: '[Experimental, not core to watching] Runs a high-level browser task with the browser-use agent inside the bilibili window.' },
     }),
     events: [
       {

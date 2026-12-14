@@ -251,7 +251,7 @@ export const BILI_VIDEO_PRO_TOOL_DECLS: readonly Decl[] = [
     name: 'bvp_agent',
     tags: ['act'],
     description:
-      '让 browser-use 代理在陪看窗口里执行一个高层网页任务（如「在 B 站搜索并打开最新一条鲸鱼娘视频」）。'
+      '【实验性 · 非陪看核心】让 browser-use 代理在陪看窗口里执行一个高层网页任务（如「在 B 站搜索并打开最新一条鲸鱼娘视频」）。'
       + '需要先在设置里开启 Agent 能力、配好 browser-use 和模型密钥；只在 chrome / playwright-chromium 引擎下可用。',
     parameters: {
       type: 'object',

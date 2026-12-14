@@ -484,10 +484,10 @@ export const BILI_VIDEO_PRO_AGENT_GROUP: ConfigGroup = {
   owner: `world:${BILI_VIDEO_PRO_ID}`,
   schema: {
     type: 'object',
-    title: '陪看 · Agent（browser-use）',
-    description: '让 browser-use 代理在陪看窗口里协助完成任务：需要 Python 3.11+、browser-use 和模型密钥。',
+    title: '陪看 · Agent（实验性 · browser-use）',
+    description: '实验性内容，不属于陪看核心：让 browser-use 代理在陪看窗口里协助完成任务。需要 Python 3.11+、browser-use 和模型密钥。',
     properties: {
-      [`${K}.agent.enabled`]: { type: 'boolean', title: '开启 Agent 能力', 'x-hot': HOT, description: '关掉后 bvp_agent 不注册。只在 chrome / playwright-chromium 引擎下可用（Agent 需要 CDP 地址）。' },
+      [`${K}.agent.enabled`]: { type: 'boolean', title: '开启 Agent 能力（实验性）', 'x-hot': HOT, description: '默认关。关掉后 bvp_agent 不注册。只在 chrome / playwright-chromium 引擎下可用（Agent 需要 CDP 地址）。' },
       [`${K}.agent.pythonCommand`]: { type: 'string', title: 'Python 命令', description: '留空自动：Windows 用 python，其它系统用 python3。' },
       [`${K}.agent.model`]: { type: 'string', title: '模型', description: 'browser-use 的模型名（如 bu-4.0-mini）。留空用它默认的 bu-4.0。' },
       [`${K}.agent.apiKey`]: { type: 'string', title: '模型密钥', 'x-hot': HOT, description: 'Browser Use 的 API Key（bu_...）。留空则读环境变量 BROWSER_USE_API_KEY。' },

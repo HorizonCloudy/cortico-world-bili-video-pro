@@ -609,7 +609,7 @@
     },
     {
       "name": "bvp_agent",
-      "description": "让 browser-use 代理在陪看窗口里执行一个高层网页任务（如「在 B 站搜索并打开最新一条鲸鱼娘视频」）。需要先在设置里开启 Agent 能力、配好 browser-use 和模型密钥；只在 chrome / playwright-chromium 引擎下可用。",
+      "description": "【实验性 · 非陪看核心】让 browser-use 代理在陪看窗口里执行一个高层网页任务（如「在 B 站搜索并打开最新一条鲸鱼娘视频」）。需要先在设置里开启 Agent 能力、配好 browser-use 和模型密钥；只在 chrome / playwright-chromium 引擎下可用。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -633,8 +633,8 @@
         "act"
       ],
       "summary": {
-        "zh": "让 browser-use 代理在陪看窗口里执行一个高层网页任务。",
-        "en": "Runs a high-level browser task with the browser-use agent inside the bilibili window."
+        "zh": "【实验性 · 非陪看核心】让 browser-use 代理在陪看窗口里执行一个高层网页任务。",
+        "en": "[Experimental, not core to watching] Runs a high-level browser task with the browser-use agent inside the bilibili window."
       }
     }
   ],
